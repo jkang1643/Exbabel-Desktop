@@ -1,0 +1,207 @@
+You are Cursor. We are building a new Electron desktop app repo for Exbabel:
+- Captions overlay + TTS on day one
+- We are OK copying code folders from the web repo (SentenceSegmenter, TtsPlayerController, small utils)
+- We have a backend WebSocket API already implemented and documented (see “Exbabel WebSocket API Guide”):
+  - Local: ws://localhost:3001/api/translate?apiKey=...
+  - Prod:  wss://api.exbabel.com/api/translate?apiKey=...
+  - Flow: connect -> send {type:"init", sourceLang, targetLang} -> send audio chunks -> receive {type:"translation", ... isPartial, seqId...} -> send {type:"audio_end"} on stop
+  - Audio: raw PCM bytes, 16-bit mono, 16kHz recommended; chunk sizes 100–200ms; max 64KB per chunk.
+  - translation messages include originalText/translatedText/correctedText, isPartial, timestamp, seqId.
+  - Authentication: apiKey as query parameter preferred.
+  - Error/info messages possible.
+(Implement per the guide; do not change backend API unless absolutely necessary.)
+
+GOAL (DAY ONE MVP)
+1) Electron app with:
+   - Control window (normal UI):
+     - API key input
+     - Environment toggle (dev/prod)
+     - WS URL field (auto-filled from env)
+     - sourceLang / targetLang dropdown
+     - Connect/Start/Stop buttons
+     - TTS toggle + voice selector (if available)
+     - Input device selector (microphone)
+     - Debug panel (WS status, last error, last seqId, isPartial rate)
+   - Overlay window:
+     - frameless, transparent, always-on-top
+     - large live caption line (partial)
+     - last 1–3 committed lines
+     - optional “listening” indicator
+     - click-through toggle (so it can be overlay on top of other apps)
+
+2) Captions must be stable and match Exbabel behavior:
+   - Use @jkang1643/caption-engine for stabilization (CaptionClientEngine).
+   - Use SentenceSegmenter (either import from shared pkg if available OR copy the existing SentenceSegmenter.js into this repo for day-one).
+   - Feed incoming translation events into engine.ingest(message).
+   - Use engine state to render:
+     - liveLine = partial
+     - committedLines = final history
+
+3) TTS must speak committed lines only:
+   - On NEW committed lines (delta only), enqueue into TTS controller.
+   - Do not speak partials.
+   - Avoid double-speaking (dedupe by seqId/text fingerprint).
+   - Provide “Play/Stop” and “Catch-up” (optional).
+   - We can copy TtsPlayerController.js and related audio utils from the web repo into this Electron repo, and adapt as needed for Electron.
+   - Electron renderer can use HTMLAudioElement or WebAudio. Start with HTMLAudioElement for speed.
+
+4) Audio capture + streaming to backend WS:
+   - Day one: microphone capture only.
+   - Capture via navigator.mediaDevices.getUserMedia({ audio: ... }).
+   - Convert to raw PCM 16-bit little-endian, mono, 16kHz.
+   - Chunk at ~100ms (1600 samples at 16kHz; 3200 bytes for int16).
+   - Send audio messages over WS as JSON:
+     { type:"audio", data: "<base64>" , chunkIndex, clientTimestamp }
+     (Use base64 because WS JSON is easiest; backend guide shows base64 approach in examples.)
+   - Also send {type:"audio_end"} on stop.
+   - On connect open: immediately send init {type:"init", sourceLang, targetLang}.
+
+5) Reliability:
+   - Exponential backoff reconnect button (optional)
+   - Graceful stop
+   - Handle error messages from server (type:"error") and show them in UI.
+   - Keep alive ping (optional)
+   - Must not block UI thread; use WebAudio processing efficiently.
+
+TECH STACK (use this)
+- Electron + Vite + React + TypeScript
+- electron-builder for packaging
+- IPC via contextBridge preload (secure defaults)
+- Run WS + engine + audio capture in the CONTROL WINDOW renderer (easiest):
+  - native WebSocket available
+  - native Audio APIs available
+- Overlay renderer is “dumb”, only receives view model updates via IPC.
+
+SECURITY / CONFIG
+- Do not hardcode API key in repo.
+- Persist config locally using electron-store (or localStorage in control window for MVP).
+- Support dev/prod URL presets:
+  - dev default: ws://localhost:3001/api/translate
+  - prod default: wss://api.exbabel.com/api/translate
+  - always append ?apiKey=... when connecting (preferred per guide)
+- Provide ENV toggle which switches base URL.
+
+REPO SETUP (create from scratch)
+Create new repo structure:
+exbabel-desktop/
+  package.json
+  electron/
+    main.ts
+    preload.ts
+  src/
+    control/
+      App.tsx
+      components/...
+      audio/
+        micCapture.ts  (PCM conversion + chunking)
+      ws/
+        exbabelWsClient.ts (connect/init/sendAudio/stop/handle messages)
+      engine/
+        captionEngine.ts (wrap caption-engine + segmenter)
+      tts/
+        (copied/adapted TtsPlayerController.ts or .js and helpers)
+    overlay/
+      Overlay.tsx
+      overlay.css
+    shared/
+      types.ts (shared IPC types)
+  vite.config.ts
+  tsconfig.json
+  electron-builder.yml (or config in package.json)
+  README.md
+
+IMPLEMENTATION DETAILS (be explicit)
+A) WebSocket client
+- Build ws URL:
+  baseUrl + "?apiKey=" + encodeURIComponent(apiKey)
+  baseUrl from environment toggle or manual override
+- Connect:
+  ws = new WebSocket(url)
+  onopen: send init JSON {type:"init", sourceLang, targetLang}
+  onmessage: parse JSON; route:
+    - type:"translation" => engine.ingest(message)
+    - type:"error" => UI error state
+    - type:"info" => UI status
+  onclose/onerror => UI state update
+
+B) Audio capture and PCM conversion
+- Use AudioContext + ScriptProcessorNode (or AudioWorklet if you can implement quickly).
+- Capture float32 samples, downmix to mono, resample to 16kHz if device not 16kHz:
+  - simplest MVP: create AudioContext({ sampleRate: 16000 }) if supported
+  - otherwise resample in JS (linear interpolation) (provide a helper)
+- Convert float [-1,1] to int16:
+  s = Math.max(-1, Math.min(1, sample))
+  int16 = s < 0 ? s * 0x8000 : s * 0x7FFF
+- Buffer until ~100ms worth of int16 bytes, then:
+  - base64 encode and send as {type:"audio", data:"...base64...", chunkIndex, clientTimestamp: Date.now()}
+- Ensure chunks never exceed 64KB.
+
+C) Caption engine
+- Instantiate CaptionClientEngine({ segmenter, lang: targetLang, sourceLang })
+- The engine emits "state". In control renderer:
+  - on every state, send minimal payload to overlay via IPC:
+    { liveLine, liveOriginal, committedLines: last 3, status, seq }
+- IMPORTANT performance rule:
+  - do NOT do expensive mapping on every partial in React.
+  - Keep overlay rendering lightweight.
+
+D) TTS pipeline
+- On engine state:
+  - detect newly added committed lines:
+    - track lastCommittedLenRef
+    - newLines = committedLines.slice(prevLen)
+  - For each new line: enqueue to TTS controller
+- TTS Controller:
+  - start with browser TTS: Web Speech API (speechSynthesis) OR keep your existing Google TTS pipeline if your backend emits TTS audio events.
+  - However, in your current web app you already have a working TtsPlayerController using Google TTS.
+  - For day one, choose ONE:
+    Option 1 (fastest): speechSynthesis (no backend changes; but voice quality variable)
+    Option 2 (consistent with Exbabel): copy your existing TtsPlayerController + google TTS fetch logic (if already present)
+  - Implement a simple queue:
+    - on enqueue: if not playing => playNext()
+    - on ended => playNext()
+    - stop => clear queue and stop audio
+  - Add UI controls:
+    - enable/disable TTS
+    - volume
+    - playback rate (optional catch-up)
+  - Dedupe:
+    - maintain set of spoken keys: `${seqId}|${normalizedText}`
+
+E) Electron windows
+- main process creates:
+  - control window: normal frame, devtools enabled in dev
+  - overlay window:
+    - transparent: true
+    - frame: false
+    - alwaysOnTop: true
+    - resizable: true
+    - skipTaskbar: true
+    - focusable: false (optional)
+  - implement click-through toggle:
+    overlayWindow.setIgnoreMouseEvents(true, { forward: true }) when enabled
+- preload exposes limited IPC:
+  - sendToOverlay(state)
+  - overlay listens for "caption-state" event
+- do not use remote module
+
+F) Scripts
+- npm run dev (vite + electron in dev)
+- npm run build (vite build + electron-builder)
+- npm run pack
+- README with steps for:
+  - local backend ws://localhost:3001/api/translate?apiKey=...
+  - prod wss://api.exbabel.com/api/translate?apiKey=...
+
+DELIVERABLES
+1) Full repo scaffold and all code
+2) Minimal but functional UI
+3) Works locally with backend:
+   - connect with API key
+   - start mic streaming
+   - see live captions in overlay
+   - hear TTS for committed lines
+4) Provide a short “manual QA checklist” at end of README
+
+DO NOT ASK ME QUESTIONS. Make reasonable assumptions and implement the fastest working MVP.
+If any web code must be copied, create a /src/control/tts/ and /src/control/engine/ folder and paste equivalents with minimal edits for Electron.

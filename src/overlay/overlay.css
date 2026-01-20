@@ -1,0 +1,196 @@
+/**
+ * Overlay Window Styles
+ * 
+ * Designed for transparent, always-on-top caption display.
+ */
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+:root {
+    --bg-overlay: rgba(15, 23, 42, 0.85);
+    --text-primary: #f1f5f9;
+    --text-secondary: rgba(241, 245, 249, 0.6);
+    --accent: #6366f1;
+    --radius: 12px;
+}
+
+body {
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+}
+
+.overlay-container {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 12px;
+    pointer-events: auto;
+}
+
+.overlay-container.click-through {
+    pointer-events: none;
+}
+
+.overlay-container.click-through .toggle-btn {
+    pointer-events: auto;
+}
+
+/* Caption area with backdrop */
+.caption-area {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    background: var(--bg-overlay);
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* History lines (committed) */
+.history-lines {
+    margin-bottom: 8px;
+}
+
+.history-line {
+    font-size: 16px;
+    color: var(--text-secondary);
+    line-height: 1.4;
+    margin-bottom: 4px;
+    animation: fadeIn 0.3s ease;
+}
+
+.history-line:last-child {
+    margin-bottom: 0;
+}
+
+/* Live line (current partial) */
+.live-line {
+    font-size: 24px;
+    font-weight: 500;
+    color: var(--text-primary);
+    line-height: 1.3;
+    min-height: 32px;
+}
+
+.live-line.empty {
+    color: var(--text-secondary);
+    font-style: italic;
+}
+
+/* Status bar */
+.status-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.listening-indicator {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.listening-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #10b981;
+    animation: pulse 1.5s infinite;
+}
+
+.listening-indicator.disconnected .listening-dot {
+    background: #6b7280;
+    animation: none;
+}
+
+.listening-indicator.connecting .listening-dot {
+    background: #f59e0b;
+}
+
+@keyframes pulse {
+
+    0%,
+    100% {
+        opacity: 1;
+        transform: scale(1);
+    }
+
+    50% {
+        opacity: 0.5;
+        transform: scale(0.8);
+    }
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Toggle button for click-through */
+.toggle-btn {
+    background: rgba(99, 102, 241, 0.8);
+    border: none;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 11px;
+    font-weight: 500;
+    color: white;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.toggle-btn:hover {
+    background: rgba(99, 102, 241, 1);
+}
+
+.toggle-btn.active {
+    background: rgba(16, 185, 129, 0.8);
+}
+
+/* Drag handle */
+.drag-handle {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 60px;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.3);
+    border-radius: 2px;
+    cursor: grab;
+    -webkit-app-region: drag;
+}
+
+.drag-handle:active {
+    cursor: grabbing;
+}
+
+/* Empty state */
+.empty-state {
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: 14px;
+    padding: 20px;
+}
